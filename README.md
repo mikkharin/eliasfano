@@ -8,7 +8,7 @@ encoding of monotonic (non-decreasing) `uint64` sequences. It stores `n`
 values with maximum `m` in about `n·(2 + log₂(m/n))` bits and supports random
 access and successor queries without decompression.
 
-> Status: v0.1.0, an exercise project. The API may change before v1.
+> Status: an exercise project. The API may change before v1.
 
 ## Install
 
