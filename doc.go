@@ -5,8 +5,8 @@
 // (random access) and LowerBound (successor search) work without
 // decompressing the sequence.
 //
-// At takes O(1) time on typical data but is linear in the sequence length in
-// the worst case; LowerBound makes O(log n) calls to At.
+// At takes O(1) time on typical data and O(log n) in the worst case;
+// LowerBound takes O(log n).
 //
 // A Sequence is immutable and safe for concurrent use.
 package eliasfano

@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"math/bits"
+
+	"github.com/mikkharin/bitvector"
 )
 
 // ErrNotSorted is returned by New for unsorted input.
@@ -17,7 +19,7 @@ type Sequence struct {
 	l   uint // number of low bits stored per value
 	low []uint64
 	// high holds unary-coded high parts: value i sets bit (value>>l)+i.
-	high bitVector
+	high *bitvector.RankSelectBitVector
 }
 
 // New encodes values, which must be sorted in non-decreasing order.
@@ -42,10 +44,10 @@ func New(values []uint64) (*Sequence, error) {
 	}
 
 	low := make([]uint64, wordsFor(uint64(n)*uint64(l)))
-	highWords := make([]uint64, wordsFor(uint64(n)+last>>l+1))
+	high := bitvector.NewBuilder(uint64(n) + last>>l + 1)
 	for i, v := range values {
 		setBits(low, uint64(i)*uint64(l), l, v)
-		setBit(highWords, v>>l+uint64(i))
+		high.Set(v>>l + uint64(i))
 	}
 
 	return &Sequence{
@@ -53,7 +55,7 @@ func New(values []uint64) (*Sequence, error) {
 		max:  last,
 		l:    l,
 		low:  low,
-		high: newBitVector(highWords),
+		high: high.BuildRankSelect(),
 	}, nil
 }
 
@@ -62,27 +64,38 @@ func (s *Sequence) Len() int { return s.n }
 
 // At returns the i-th value. It panics if i is out of range.
 //
-// It takes O(1) time on typical data. In the worst case (large gaps between
-// clustered values) it is linear in Len().
+// It takes O(1) time on typical data and O(log Len()) in the worst case.
 func (s *Sequence) At(i int) uint64 {
 	if i < 0 || i >= s.n {
 		panic(fmt.Sprintf("eliasfano: index %d out of range [0:%d)", i, s.n))
 	}
-	high := s.high.select1(uint64(i)) - uint64(i)
+	pos, _ := s.high.Select1(uint64(i))
+	high := pos - uint64(i)
 	low := getBits(s.low, uint64(i)*uint64(s.l), s.l)
 	return high<<s.l | low
 }
 
 // LowerBound returns the smallest i with At(i) >= x, or Len() if none.
-// It performs O(log n) calls to At, so it inherits At's worst case.
+// It takes O(log n) time in the worst case: it never calls At.
 func (s *Sequence) LowerBound(x uint64) int {
-	if x > s.max {
+	if s.n == 0 || x > s.max {
 		return s.n
 	}
-	lo, hi := 0, s.n
+	h := x >> s.l
+	// Values with high part h occupy indexes [lo, hi) and are sorted by their
+	// low bits, so the answer is the first of them with low bits >= x's.
+	lo, zeroLo := 0, 0
+	if h > 0 {
+		zeroLo = s.zeroPos(h-1, 0)
+		lo = zeroLo - int(h-1)
+	}
+	hi := s.zeroPos(h, zeroLo) - int(h)
+
+	xl := x & (1<<s.l - 1)
+	l := uint64(s.l)
 	for lo < hi {
 		mid := int(uint(lo+hi) >> 1)
-		if s.At(mid) < x {
+		if getBits(s.low, uint64(mid)*l, s.l) < xl {
 			lo = mid + 1
 		} else {
 			hi = mid
@@ -91,7 +104,27 @@ func (s *Sequence) LowerBound(x uint64) int {
 	return lo
 }
 
+// zeroPos returns the position of the k-th (0-based) zero of the high bits,
+// which must exist and not lie before from.
+func (s *Sequence) zeroPos(k uint64, from int) int {
+	lo, hi := uint64(from), s.high.Len()
+	for lo < hi {
+		mid := (lo + hi) >> 1
+		// Zeros in [0, mid+1).
+		if mid+1-s.high.Rank1(mid+1) <= k {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	return int(lo)
+}
+
 // SizeInBytes returns the approximate size of the encoded data.
 func (s *Sequence) SizeInBytes() int {
-	return 8 * (len(s.low) + len(s.high.words) + len(s.high.samples))
+	size := 8 * len(s.low)
+	if s.high != nil {
+		size += s.high.SizeInBytes()
+	}
+	return size
 }
